@@ -32,7 +32,8 @@ CREATE TABLE IF NOT EXISTS boletas (
     fecha_abono             DATE    DEFAULT NULL,
     id_transaccion_tbk      TEXT    DEFAULT NULL UNIQUE,
     fuente_datos            TEXT    NOT NULL DEFAULT 'SINTETICO',
-    fuente_fecha            DATE    NOT NULL
+    fuente_fecha            DATE    NOT NULL,
+    iva_declarado           INTEGER          -- declared VAT (see migrations/001)
 );
 
 -- Tabla de resumen diario
