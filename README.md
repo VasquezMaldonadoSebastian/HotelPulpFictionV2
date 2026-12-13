@@ -15,6 +15,8 @@ Un error en el sistema de ventas registró el IVA duplicado durante un período 
 
 El proceso manual — descargar boletas una por una desde Transbank, consolidar en Excel, calcular diferencias — tomaba días y era propenso a errores. Se necesitaba automatizar la extracción, estandarizar el análisis y centralizar la información para poder comparar el IVA real contra el declarado.
 
+En los datos sintéticos el incidente se simula así: **durante el verano 2024–25 (diciembre a marzo), las ventas pagadas con tarjeta de crédito y débito registraron el IVA dos veces**. El efectivo nunca se vio afectado y los demás veranos cuadran.
+
 Este proyecto implementa la primera etapa de esa solución: **un pipeline de recopilación y análisis que transforma datos crudos de boletas electrónicas en un dashboard interactivo**, listo para escalar hacia conciliación fiscal y generación de reportes SII.
 
 ---
@@ -27,8 +29,10 @@ Este proyecto implementa la primera etapa de esa solución: **un pipeline de rec
 
 | [→ Dashboard en vivo](https://hotelpulpfictionv2dashboard.streamlit.app) |
 |:---:|
-| ![Resumen](assets/dashboard-resumen.png) · ![IVA](assets/dashboard-iva.png) · ![Ventas](assets/dashboard-ventas.png) |
-| 5 KPIs (ventas, IVA, boletas, ticket prom., % efectivo) + evolución mensual con barras agrupadas + composición ventas en gráfico donut + tabla de indicadores mensuales | IVA por mes en área, % IVA vs Neto con línea de referencia 19%, IVA por medio de pago en barras horizontales, e IVA acumulado en área | Ventas diarias (barras) y mensuales (línea con relleno), heatmap de actividad por día y hora, ticket promedio diario, y resumen de ventas en KPIs |
+| ![Conciliación IVA](assets/dashboard-iva.png) |
+| **Conciliación IVA:** resumen ejecutivo, cronología del error, IVA correcto vs declarado por mes, exceso por medio de pago y conciliación mensual |
+| ![Ventas y medios de pago](assets/dashboard-ventas.png) |
+| **Ventas y medios de pago:** ventas netas mensuales, mezcla de pagos, actividad por día y hora, marcas de tarjeta y propinas |
 
 ---
 
@@ -39,9 +43,10 @@ Este proyecto implementa la primera etapa de esa solución: **un pipeline de rec
 | Total facturado       | **$887 MM**                  |
 | Registros procesados  | **10,000**                   |
 | Período               | Ene 2024 → Jun 2026 (30 m)   |
-| IVA recaudado         | **$132.6 MM**                |
+| IVA correcto (19%)    | **$132.7 MM**                |
+| IVA declarado en exceso | **$17.5 MM** (dic 2024 – mar 2025, pagos con tarjeta) |
 | Propinas              | $10,358 prom. (54.9% boletas)|
-| Validación            | 0 errores (13 chequeos)      |
+| Validación            | 165 horas inválidas (`HH:60`) corregidas en la migración 001 |
 
 ---
 
@@ -60,13 +65,11 @@ El flujo replica el proceso real: los datos se extraen desde el sistema transacc
 
 | Vista               | Descripción                                              |
 |---------------------|----------------------------------------------------------|
-| Resumen Ejecutivo   | KPIs, evolución mensual ventas + IVA + boletas            |
-| IVA                 | IVA por mes, % vs Neto, acumulado, por medio de pago      |
-| Ventas              | Diaria / semanal / mensual, heatmap día×hora              |
-| Medios de Pago      | Débito vs Crédito vs Efectivo, marcas, cuotas, propinas   |
-| Detalle             | Tabla filtrable por N° boleta, operación, montos, fechas  |
+| Conciliación IVA    | Resumen ejecutivo, cronología del error, IVA correcto vs declarado, exceso por medio de pago, conciliación mensual |
+| Ventas y medios de pago | Ventas netas mensuales, mezcla de pagos, actividad por día y hora, marcas de tarjeta, propinas |
+| Detalle de boletas  | Tabla buscable por N° de boleta con IVA correcto, declarado, diferencia y estado |
 
-Filtros globales: rango de fechas, medio de pago, tipo de pago, rango de montos.
+Filtros globales: rango de fechas, tipo de pago y marca de tarjeta.
 
 ---
 
@@ -100,12 +103,13 @@ La base de datos precargada está incluida. No requiere generar datos ni configu
 ```
 pulp-fiction-v2/
 ├── assets/
-│   ├── dashboard-resumen.png   # Captura vista Resumen
-│   ├── dashboard-iva.png       # Captura vista IVA
-│   └── dashboard-ventas.png    # Captura vista Ventas
+│   ├── dashboard-iva.png       # Captura vista Conciliación IVA
+│   └── dashboard-ventas.png    # Captura vista Ventas y medios de pago
 ├── dashboard/
-│   └── app.py                  # Dashboard Streamlit (5 vistas)
+│   └── app.py                  # Dashboard Streamlit (3 vistas)
 ├── data/
+│   ├── migrations/
+│   │   └── 001_iva_declarado.sql  # IVA declarado (error simulado) + corrección de horas
 │   ├── schema.sql              # Esquema de base de datos
 │   └── pulp-fiction-v2.db      # Datos precargados (10,000 registros)
 ├── requirements.txt

@@ -1,16 +1,17 @@
 """
-PulpFiction 2.0 — Dashboard Hotel Pulp Fiction
-================================================
-Tema: Cisco Design System (dark enterprise)
+PulpFiction 2.0 — VAT reconciliation report for Hotel Pulp Fiction
+==================================================================
 Stack: Streamlit + Plotly + SQLite
-Datos 100% sintéticos | Empresa única: Hotel Pulp Fiction SpA
+100% synthetic data. The duplicated-VAT incident is simulated
+(see data/migrations/001_iva_declarado.sql).
 """
 
+import calendar
+import os
 import sqlite3
 from datetime import date
-import os
+
 import pandas as pd
-import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
@@ -20,138 +21,162 @@ import streamlit as st
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "pulp-fiction-v2.db")
 
 st.set_page_config(
-    page_title="Hotel Pulp Fiction — Dashboard",
-    page_icon="🏨",
+    page_title="Hotel Pulp Fiction — Conciliación de IVA",
+    page_icon="📑",
     layout="wide",
     initial_sidebar_state="collapsed",
 )
 
 # ──────────────────────────────────────────────
-# CISCO DESIGN TOKENS
+# DESIGN TOKENS (report style)
 # ──────────────────────────────────────────────
-CISCO = {
-    "bg":          "#0f1720",
-    "surface":     "#1b2530",
-    "surface2":    "#243447",
-    "fg":          "#ffffff",
-    "fg2":         "#e8ebf1",
-    "muted":       "#9e9ea2",
-    "accent":      "#049fd9",
-    "accent_hover":"#0388ba",
-    "border":      "#58585b",
-    "border_soft": "rgba(232,235,241,0.12)",
-    "success":     "#6cc04a",
-    "warn":        "#ffcc00",
-    "danger":      "#cf2030",
-    "font":        "Inter, 'Segoe UI', Arial, sans-serif",
+C = {
+    "navy": "#0E2A47",
+    "paper": "#F4F5F7",
+    "card": "#FFFFFF",
+    "ink": "#14212E",
+    "ink2": "#3B4957",
+    "muted": "#6A7684",
+    "line": "#E1E5EA",
+    "line2": "#C9D0D8",
+    "data": "#1F4E79",
+    "data2": "#9DB4CC",
+    "data_soft": "#EAF0F6",
+    "bad": "#B4441B",
+    "bad_soft": "#FBEFE9",
+    "band": "rgba(180,68,27,.07)",
+    "ok": "#2E7A4E",
+    "sun": "#C9962E",
+    "font": "'IBM Plex Sans', 'Segoe UI', Arial, sans-serif",
 }
 
-# Chart colors (Cisco-aligned)
-CHART_COLORS = ["#049fd9", "#64bbe3", "#6cc04a", "#ffcc00", "#cf2030", "#ff7300", "#9e9ea2"]
+TIPO_LABEL = {"Credito": "Crédito", "Debito": "Débito", "Efectivo": "Efectivo"}
+MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
+MESES_LARGO = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
+               "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
+DIAS = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]
+SOURCE = "Fuente: boletas electrónicas (base sintética)."
 
 # ──────────────────────────────────────────────
-# CSS (Cisco dark theme)
+# CSS
 # ──────────────────────────────────────────────
 st.markdown(f"""
 <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
-    * {{ font-family: 'Inter', {CISCO["font"]}; }}
-    .stApp, .stApp > header {{ background-color: {CISCO["bg"]} !important; }}
-    .block-container {{ padding: 1rem 2.5rem !important; max-width: 1440px; }}
-    
-    /* Page nav */
-    .page-nav {{
-        display: flex; gap: 4px; margin-bottom: 20px;
-        background: {CISCO["surface"]}; padding: 4px;
-        border-radius: 10px; border: 1px solid {CISCO["border_soft"]};
-        width: fit-content;
-    }}
-    .page-btn {{
-        padding: 8px 20px; border-radius: 8px; cursor: pointer;
-        font-size: 13px; font-weight: 500; border: none;
-        background: transparent; color: {CISCO["muted"]};
-        transition: all 0.15s ease;
-    }}
-    .page-btn:hover {{ color: {CISCO["fg2"]}; background: rgba(255,255,255,0.04); }}
-    .page-btn.active {{
-        background: {CISCO["accent"]}; color: #001923; font-weight: 600;
-    }}
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500&display=swap');
 
-    /* KPI Card */
-    .kpi-card {{
-        background: {CISCO["surface"]}; border-radius: 10px;
-        border: 1px solid {CISCO["border_soft"]};
-        padding: 18px 20px; height: 100%;
-        display: flex; flex-direction: column; justify-content: center;
-    }}
-    .kpi-value {{ font-size: 26px; font-weight: 700; color: {CISCO["fg"]}; line-height: 1.2; }}
-    .kpi-label {{ font-size: 11px; font-weight: 600; color: {CISCO["muted"]}; text-transform: uppercase; letter-spacing: 0.6px; margin-top: 3px; }}
-    .kpi-sub {{ font-size: 11px; color: {CISCO["muted"]}; margin-top: 2px; opacity: 0.7; }}
+html, body, .stApp, .stMarkdown, button, input, textarea, label, p {{ font-family: {C["font"]}; }}
+.stApp {{ background: {C["paper"]}; color: {C["ink"]}; overflow-x: hidden; }}
+header[data-testid="stHeader"], [data-testid="stToolbar"], footer, #MainMenu, .stDeployButton {{ display: none !important; }}
+.block-container, [data-testid="stMainBlockContainer"] {{ padding: 0 40px 56px !important; max-width: 1240px; }}
 
-    /* Section title */
-    .section-title {{
-        font-size: 15px; font-weight: 600; color: {CISCO["fg2"]};
-        margin: 20px 0 14px 0; padding-bottom: 8px;
-        border-bottom: 1px solid {CISCO["border_soft"]};
-    }}
+/* Full-bleed navy masthead (title, meta and filters) */
+.st-key-mast {{
+    background: {C["navy"]}; box-shadow: 0 0 0 100vmax {C["navy"]};
+    clip-path: inset(0 -100vmax); padding: 22px 0 1.4rem; margin-top: -1rem;
+}}
+.st-key-mast label p {{ color: #9DB4CC !important; font-size: 11px !important; text-transform: uppercase; letter-spacing: .5px; }}
+.st-key-mast [data-baseweb="input"], .st-key-mast [data-baseweb="select"] > div {{ border-radius: 3px !important; }}
+.mast-row {{ display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; color: #fff; }}
+.eyebrow {{ font-size: 11px; letter-spacing: 1.4px; text-transform: uppercase; color: #9DB4CC; font-weight: 600; }}
+.mast-title {{ font-size: 26px; font-weight: 600; letter-spacing: -.3px; margin: 6px 0 0; color: #fff; }}
+.meta {{ display: flex; gap: 28px; font-size: 12px; color: #C7D4E2; }}
+.meta b {{ display: block; color: #fff; font-weight: 600; font-size: 13px; }}
 
-    /* Filters bar */
-    .filters-bar {{
-        background: {CISCO["surface"]}; border-radius: 10px;
-        padding: 12px 18px; margin-bottom: 20px;
-        border: 1px solid {CISCO["border_soft"]};
-        display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
-    }}
-    .filters-bar label {{ font-size: 11px; color: {CISCO["muted"]}; margin-right: 4px; }}
+/* Tabs continue the navy band (react-aria DOM in Streamlit >=1.5x, baseweb in older versions) */
+.stTabs [role="tablist"] {{
+    background: {C["navy"]}; box-shadow: 0 0 0 100vmax {C["navy"]};
+    clip-path: inset(-1.2rem -100vmax 0 -100vmax); gap: 4px; margin-top: -1rem; border: 0 !important;
+}}
+.stTabs [role="tab"] {{ color: #9DB4CC !important; padding: 10px 16px !important; height: auto; background: transparent !important; border: 0 !important; }}
+.stTabs [role="tab"] p {{ font-size: 14px; font-weight: 500; color: inherit !important; }}
+.stTabs [role="tab"]:hover {{ color: #fff !important; }}
+.stTabs [role="tab"][aria-selected="true"] {{ color: #fff !important; box-shadow: inset 0 -3px 0 #fff; }}
+.stTabs [data-baseweb="tab-highlight"], .stTabs [data-baseweb="tab-border"] {{ display: none; }}
+.stTabs [role="tabpanel"] {{ padding-top: 28px; }}
 
-    /* DataFrame */
-    .stDataFrame {{ background: transparent; }}
-    .stDataFrame [data-testid="StyledDataFrame"] {{ background: {CISCO["surface"]}; border-radius: 10px; border: 1px solid {CISCO["border_soft"]}; }}
+/* Panels */
+div[class*="st-key-panel"] {{
+    background: {C["card"]}; border: 1px solid {C["line"]}; border-radius: 4px; padding: 22px 24px 16px;
+}}
+.ph {{ margin-bottom: 4px; padding-bottom: 12px; border-bottom: 1px solid {C["line"]};
+       display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; }}
+.ph h3 {{ font-size: 16px; font-weight: 600; margin: 2px 0 0; padding: 0; color: {C["ink"]}; }}
+.ph p {{ margin: 2px 0 0; font-size: 13px; color: {C["muted"]}; }}
+.fig {{ font-size: 11px; font-weight: 600; color: {C["data"]}; letter-spacing: .6px; text-transform: uppercase; }}
+.src {{ font-size: 11px; color: {C["muted"]}; padding-top: 8px; border-top: 1px dashed {C["line"]}; }}
+.legend {{ display: flex; gap: 16px; font-size: 12px; color: {C["ink2"]}; flex-wrap: wrap; }}
+.legend i {{ display: inline-block; width: 12px; height: 8px; margin-right: 6px; }}
 
-    /* Text inputs */
-    .stTextInput input {{
-        background: {CISCO["surface"]} !important; border: 1px solid {CISCO["border"]} !important;
-        border-radius: 8px !important; color: {CISCO["fg"]} !important;
-    }}
+/* Executive summary */
+.exec {{ display: grid; grid-template-columns: 1.25fr 1fr; background: {C["card"]}; border: 1px solid {C["line"]}; border-radius: 4px; }}
+.exec .txt {{ padding: 28px 32px; border-right: 1px solid {C["line"]}; }}
+.sec-tag {{ font-size: 11px; letter-spacing: 1.2px; text-transform: uppercase; font-weight: 600; color: {C["muted"]}; }}
+.exec h2 {{ font-size: 28px; line-height: 1.2; font-weight: 600; letter-spacing: -.4px; margin: 10px 0 12px; padding: 0; color: {C["ink"]}; }}
+.exec h2 span {{ color: {C["bad"]}; }}
+.exec p {{ color: {C["ink2"]}; margin: 0 0 10px; max-width: 560px; }}
+.exec ul {{ margin: 14px 0 0; padding: 0; list-style: none; color: {C["ink2"]}; font-size: 13px; }}
+.exec li {{ padding: 6px 0 6px 18px; position: relative; border-top: 1px solid {C["line"]}; margin: 0; }}
+.exec li::before {{ content: ""; position: absolute; left: 0; top: 14px; width: 8px; height: 2px; background: {C["data"]}; }}
+.kgrid {{ display: grid; grid-template-columns: 1fr 1fr; }}
+.k {{ padding: 22px 26px; border-bottom: 1px solid {C["line"]}; }}
+.kgrid .k:nth-child(odd) {{ border-right: 1px solid {C["line"]}; }}
+.kgrid .k:nth-last-child(-n+2) {{ border-bottom: 0; }}
+.k .l {{ font-size: 12px; color: {C["muted"]}; }}
+.k .v {{ font-size: 26px; font-weight: 600; letter-spacing: -.4px; margin-top: 4px; color: {C["ink"]}; font-variant-numeric: tabular-nums; }}
+.k .n {{ font-size: 12px; color: {C["muted"]}; }}
+.k.alert {{ background: {C["bad_soft"]}; }}
+.k.alert .v {{ color: {C["bad"]}; }}
+.kpis4 {{ display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); background: {C["card"]}; border: 1px solid {C["line"]}; border-radius: 4px; }}
+.kpis4 .k {{ border-bottom: 0; border-right: 1px solid {C["line"]}; }}
+.kpis4 .k:last-child {{ border-right: 0; }}
 
-    /* Select boxes */
-    .stSelectbox [data-baseweb="select"] > div {{
-        background: {CISCO["surface2"]} !important; border: 1px solid {CISCO["border"]} !important;
-        border-radius: 8px !important; color: {CISCO["fg"]} !important;
-    }}
+/* Timeline */
+.tl {{ display: grid; gap: 2px; padding-top: 40px; }}
+.tl .m {{ position: relative; text-align: center; }}
+.tl .sum {{ height: 3px; margin-bottom: 3px; }}
+.tl .sum.on {{ background: {C["sun"]}; }}
+.tl .cell {{ height: 30px; background: {C["data_soft"]}; }}
+.tl .cell.bad {{ background: {C["bad"]}; }}
+.tl .cell.part {{ background: repeating-linear-gradient(45deg, {C["data_soft"]} 0 3px, #fff 3px 6px); }}
+.tl .lbl {{ font-size: 10px; color: {C["muted"]}; margin-top: 4px; }}
+.tl .yr {{ font-size: 11px; font-weight: 600; text-align: left; white-space: nowrap; color: {C["ink2"]}; border-left: 1px solid {C["line2"]}; padding-left: 3px; margin-top: 2px; }}
+.tl .pin {{ position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); margin-bottom: 8px; font-size: 11px; font-weight: 600; white-space: nowrap; color: {C["ink"]}; }}
+.tl .pin::after {{ content: ""; position: absolute; left: 50%; top: 100%; width: 1px; height: 8px; background: {C["ink2"]}; }}
 
-    /* Date inputs */
-    .stDateInput input {{
-        background: {CISCO["surface2"]} !important; border: 1px solid {CISCO["border"]} !important;
-        border-radius: 8px !important; color: {CISCO["fg"]} !important;
-    }}
+/* Tables */
+.pay {{ width: 100%; border-collapse: collapse; }}
+.pay td {{ padding: 12px 0; border-bottom: 1px solid {C["line"]}; vertical-align: middle; }}
+.pay td:first-child {{ width: 76px; font-weight: 500; }}
+.pay td:last-child {{ width: 104px; text-align: right; font-weight: 600; }}
+.pay .bar {{ height: 12px; background: {C["data_soft"]}; margin-right: 12px; }}
+.pay .bar span {{ display: block; height: 100%; background: {C["bad"]}; }}
+.note {{ margin-top: 16px; font-size: 13px; color: {C["ink2"]}; border-left: 3px solid {C["data"]}; padding: 4px 0 4px 12px; }}
+.scroll {{ max-height: 380px; overflow: auto; }}
+.tbl {{ width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }}
+.tbl th {{ text-align: left; color: {C["ink2"]}; font-size: 12px; font-weight: 600; padding: 9px 12px; border-bottom: 2px solid {C["ink"]}; background: {C["card"]}; position: sticky; top: 0; }}
+.tbl td {{ padding: 8px 12px; border-bottom: 1px solid {C["line"]}; }}
+.tbl td.n, .tbl th.n {{ text-align: right; }}
+.tbl tr.err td {{ background: {C["band"]}; }}
+.tbl tr.err td.d {{ color: {C["bad"]}; font-weight: 600; }}
+.st {{ font-size: 12px; white-space: nowrap; }}
+.st::before {{ content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; background: {C["ok"]}; }}
+.st.bad {{ color: {C["bad"]}; font-weight: 600; }} .st.bad::before {{ background: {C["bad"]}; }}
+.st.part {{ color: {C["muted"]}; }} .st.part::before {{ background: {C["sun"]}; }}
 
-    /* Slider */
-    .stSlider {{ padding-top: 4px; }}
-    .stSlider [data-baseweb="slider"] div {{ color: {CISCO["accent"]} !important; }}
+.foot {{ display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; color: {C["muted"]}; font-size: 12px; border-top: 1px solid {C["line2"]}; padding-top: 14px; margin-top: 16px; }}
 
-    h1 {{ font-size: 20px; font-weight: 700; color: {CISCO["fg"]}; margin: 0 0 2px 0; }}
-    .subtitle {{ font-size: 12px; color: {CISCO["muted"]}; margin: 0 0 16px 0; }}
-    footer, #MainMenu, .stDeployButton {{ display: none !important; }}
-    .stAlert {{ border-radius: 8px; }}
-    p, li, .stMarkdown {{ color: {CISCO["fg2"]}; }}
-    hr {{ border-color: {CISCO["border_soft"]} !important; margin: 4px 0 !important; }}
+@media (max-width: 960px) {{
+    .block-container, [data-testid="stMainBlockContainer"] {{ padding: 0 16px 40px !important; }}
+    .exec, .kpis4 {{ grid-template-columns: 1fr; }}
+    .exec .txt {{ border-right: 0; border-bottom: 1px solid {C["line"]}; }}
+    .tl {{ grid-template-columns: repeat(15, minmax(0, 1fr)) !important; row-gap: 26px; }}
+    .meta {{ gap: 16px; }}
+}}
 </style>
 """, unsafe_allow_html=True)
 
-
-# ──────────────────────────────────────────────
-# AUTO-GENERATE DB (fallback)
-# ──────────────────────────────────────────────
 if not os.path.exists(DB_PATH):
-    st.error("""
-    Base de datos no encontrada. 
-    
-    Este proyecto requiere el archivo `data/pulp-fiction-v2.db` para funcionar.
-    
-    Si clonaste el repositorio, asegúrate de que el archivo .db esté presente.
-    En Streamlit Cloud el archivo se incluye automáticamente en el despliegue.
-    """)
+    st.error("Base de datos no encontrada: se requiere `data/pulp-fiction-v2.db`.")
     st.stop()
 
 
@@ -159,381 +184,379 @@ if not os.path.exists(DB_PATH):
 # DATA
 # ──────────────────────────────────────────────
 @st.cache_data(ttl=300)
-def cargar_boletas():
+def load_receipts() -> pd.DataFrame:
     conn = sqlite3.connect(DB_PATH)
     df = pd.read_sql("SELECT * FROM boletas ORDER BY fecha, hora", conn)
     conn.close()
     df["fecha"] = pd.to_datetime(df["fecha"])
-    df["anio_mes"] = df["fecha"].dt.to_period("M").astype(str)
-    df["dia_semana"] = df["fecha"].dt.day_name()
-    df["hora_num"] = df["hora"].str.split(":").str[0].astype(int)
+    df["periodo"] = df["fecha"].dt.to_period("M")
+    df["hora_num"] = df["hora"].str.slice(0, 2).astype(int)
+    df["exceso"] = df["iva_declarado"] - df["iva"]
     return df
 
 
-@st.cache_data(ttl=300)
-def cargar_indicadores():
-    conn = sqlite3.connect(DB_PATH)
-    im = pd.read_sql("SELECT * FROM indicadores_mensuales ORDER BY anio, mes", conn)
-    rd = pd.read_sql("SELECT * FROM resumen_diario ORDER BY fecha", conn)
-    conn.close()
-    im["periodo"] = im["anio"].astype(str) + "-" + im["mes"].astype(str).str.zfill(2)
-    rd["fecha"] = pd.to_datetime(rd["fecha"])
-    return im, rd
-
-
 # ──────────────────────────────────────────────
-# HELPERS
+# FORMAT HELPERS (es-CL)
 # ──────────────────────────────────────────────
-def fmt(v):
-    if v is None or pd.isna(v): return "$0"
-    return f"${int(v):,}".replace(",", ".")
-
-def fmtn(v):
-    if v is None or pd.isna(v): return "0"
-    return f"{int(v):,}".replace(",", ".")
+def money(v) -> str:
+    return "$" + f"{int(round(v)):,}".replace(",", ".")
 
 
-# ──────────────────────────────────────────────
-# PAGE NAVIGATION
-# ──────────────────────────────────────────────
-PAGES = {
-    "📊 Resumen":  "resumen",
-    "💰 IVA":      "iva",
-    "💳 Ventas":   "ventas",
-    "🏦 Pagos":    "pagos",
-    "📋 Detalle":  "detalle",
-}
-if "page" not in st.session_state:
-    st.session_state.page = "resumen"
-
-# ──────────────────────────────────────────────
-# HEADER
-# ──────────────────────────────────────────────
-col_h1, col_h2 = st.columns([1, 4])
-with col_h1:
-    st.markdown(f'<h1>🏨 Hotel Pulp Fiction</h1>', unsafe_allow_html=True)
-with col_h2:
-    st.markdown(f'<p class="subtitle">Dashboard de Ventas e IVA · RUT 12.345.678-9 · Datos 100% sintéticos</p>', unsafe_allow_html=True)
-
-# Page nav
-nav_html = '<div class="page-nav">'
-for label, page_id in PAGES.items():
-    cls = "page-btn active" if st.session_state.page == page_id else "page-btn"
-    nav_html += f'<button class="{cls}" onclick="document.querySelector(\'#page-input\').value=\'{page_id}\'; document.querySelector(\'#page-input\').form.submit();">{label}</button>'
-nav_html += '</div>'
-# Hidden input trick for page switching via session_state
-nav_html += f'<input type="hidden" id="page-input" value="{st.session_state.page}">'
-
-# Use columns with buttons for page switching
-cols = st.columns(len(PAGES))
-for i, (label, page_id) in enumerate(PAGES.items()):
-    with cols[i]:
-        if st.button(label, use_container_width=True, type="secondary" if st.session_state.page != page_id else "primary"):
-            st.session_state.page = page_id
-            st.rerun()
+def num(v) -> str:
+    return f"{int(round(v)):,}".replace(",", ".")
 
 
-# ──────────────────────────────────────────────
-# FILTERS (clean bar)
-# ──────────────────────────────────────────────
-df_raw = cargar_boletas()
-f_min, f_max = df_raw["fecha"].min().date(), df_raw["fecha"].max().date()
-
-st.markdown('<div class="filters-bar">', unsafe_allow_html=True)
-cf1, cf2, cf3, cf4, cf5 = st.columns([1.2, 1.2, 1.2, 1.2, 1.8])
-with cf1:
-    fecha_desde = st.date_input("Desde", f_min, label_visibility="collapsed")
-with cf2:
-    fecha_hasta = st.date_input("Hasta", f_max, label_visibility="collapsed")
-with cf3:
-    tp_opts = ["Todos", "Credito", "Debito", "Efectivo"]
-    tp_sel = st.selectbox("Tipo", tp_opts, label_visibility="collapsed")
-with cf4:
-    mp_opts = ["Todos"] + sorted([m for m in df_raw["medio_pago"].dropna().unique().tolist()])
-    mp_sel = st.selectbox("Medio", mp_opts, label_visibility="collapsed")
-with cf5:
-    mn, mx = int(df_raw["total"].min()), int(df_raw["total"].max())
-    monto_r = st.slider("Monto", mn, mx, (mn, mx), label_visibility="collapsed")
-st.markdown('</div>', unsafe_allow_html=True)
+def mm(v) -> str:
+    return "$" + f"{v / 1e6:,.1f}".replace(",", "X").replace(".", ",").replace("X", ".") + " MM"
 
 
-# ──────────────────────────────────────────────
-# FILTER
-# ──────────────────────────────────────────────
-def filtrar(df):
-    m = (
-        (df["fecha"].dt.date >= fecha_desde) & (df["fecha"].dt.date <= fecha_hasta)
-        & (df["total"] >= monto_r[0]) & (df["total"] <= monto_r[1])
-    )
-    if tp_sel != "Todos": m &= df["tipo_pago"] == tp_sel
-    if mp_sel != "Todos": m &= df["medio_pago"] == mp_sel
-    return df[m].copy()
+def pct(v) -> str:
+    return f"{v:.1f}".replace(".", ",") + "%"
 
-df = filtrar(df_raw)
-if df.empty:
-    st.warning("Sin datos con estos filtros.")
-    st.stop()
 
-im_df, rd_df = cargar_indicadores()
+def month_label(p: pd.Period) -> str:
+    return f"{MESES[p.month - 1]} {str(p.year)[2:]}"
 
-# ──────────────────────────────────────────────
-# PAGE RENDERERS
-# ──────────────────────────────────────────────
 
-def kpi_card(val, label, sub=None):
-    return f'<div class="kpi-card"><div class="kpi-value">{val}</div><div class="kpi-label">{label}</div>{"<div class=kpi-sub>"+sub+"</div>" if sub else ""}</div>'
+def month_long(p: pd.Period) -> str:
+    return f"{MESES_LARGO[p.month - 1]} de {p.year}"
 
-def plot_style(fig, height=340):
+
+def panel_head(fig_label: str, title: str, desc: str, legend: str = "") -> str:
+    leg = f'<div class="legend">{legend}</div>' if legend else ""
+    return (f'<div class="ph"><div><div class="fig">{fig_label}</div><h3>{title}</h3>'
+            f'<p>{desc}</p></div>{leg}</div>')
+
+
+def legend_item(color: str, text: str, height: int = 8) -> str:
+    return f'<span><i style="background:{color};height:{height}px"></i>{text}</span>'
+
+
+def chart_style(fig: go.Figure, height: int = 300) -> go.Figure:
     fig.update_layout(
-        paper_bgcolor=CISCO["surface"], plot_bgcolor=CISCO["surface"],
-        font=dict(color=CISCO["fg2"], size=11, family=CISCO["font"]),
-        margin=dict(l=40, r=20, t=20, b=40), height=height,
-        hovermode="x unified",
-        legend=dict(orientation="h", y=1.08, x=0, font=dict(size=10, color=CISCO["muted"])),
+        height=height, separators=",.",
+        paper_bgcolor=C["card"], plot_bgcolor=C["card"],
+        font=dict(family=C["font"], size=11, color=C["muted"]),
+        margin=dict(l=8, r=8, t=12, b=8), showlegend=False,
+        hoverlabel=dict(bgcolor=C["navy"], font=dict(color="#fff", family=C["font"]), bordercolor=C["navy"]),
     )
-    fig.update_xaxes(gridcolor=CISCO["border_soft"], tickfont=dict(size=10, color=CISCO["muted"]))
-    fig.update_yaxes(gridcolor=CISCO["border_soft"], tickfont=dict(size=10, color=CISCO["muted"]),
-                     title_font=dict(size=11, color=CISCO["muted"]))
+    fig.update_xaxes(showgrid=False, linecolor=C["line2"], ticks="", tickfont=dict(color=C["muted"]))
+    fig.update_yaxes(gridcolor=C["line"], zeroline=False, tickfont=dict(color=C["muted"]))
     return fig
 
 
-# ==================== PAGE: RESUMEN ====================
-if st.session_state.page == "resumen":
-    st.markdown("### 📊 Resumen Ejecutivo")
+def month_axis(fig: go.Figure, labels) -> go.Figure:
+    """Horizontal month ticks, one every quarter, so labels never rotate."""
+    labels = list(labels)
+    step = 3 if len(labels) > 12 else 1
+    fig.update_xaxes(tickangle=0, tickmode="array", tickvals=labels[::step])
+    return fig
 
-    tv = df["total"].sum(); ti = df["iva"].sum(); tb = len(df)
-    tp = int(df["total"].mean()); pe = round(100*len(df[df["tipo_pago"]=="Efectivo"])/len(df),1)
-    tprop = df["propina"].sum()
 
-    c = st.columns(5)
-    with c[0]: st.html(kpi_card(fmt(tv), "Ventas Totales", "Monto acumulado"))
-    with c[1]: st.html(kpi_card(fmt(ti), "IVA Pagado", f"{round(100*ti/(tv-tprop),1)}% del Neto"))
-    with c[2]: st.html(kpi_card(fmtn(tb), "Boletas", "Total transacciones"))
-    with c[3]: st.html(kpi_card(fmt(tp), "Ticket Promedio", "Por boleta"))
-    with c[4]: st.html(kpi_card(f"{pe}%", "Efectivo", f"{fmtn(len(df[df['tipo_pago']=='Efectivo']))} boletas"))
+PLOT_CFG = {"displayModeBar": False}
 
-    st.markdown("---")
+# ──────────────────────────────────────────────
+# MASTHEAD + FILTERS
+# ──────────────────────────────────────────────
+df_raw = load_receipts()
+f_min, f_max = df_raw["fecha"].min().date(), df_raw["fecha"].max().date()
+last_period = df_raw["periodo"].max()
+partial_period = last_period if f_max.day < calendar.monthrange(f_max.year, f_max.month)[1] else None
 
-    col_a, col_b = st.columns([3, 2])
-    with col_a:
-        st.markdown('<div class="section-title">Evolución Mensual</div>', unsafe_allow_html=True)
-        dm = df.copy(); dm["p"] = dm["fecha"].dt.to_period("M").astype(str)
-        ev = dm.groupby("p").agg(v=("total","sum"), i=("iva","sum"), b=("total","count")).reset_index()
+with st.container(key="mast"):
+    st.html(f"""
+    <div class="mast-row">
+      <div>
+        <div class="eyebrow">Informe de conciliación tributaria</div>
+        <div class="mast-title">Hotel Pulp Fiction · IVA en boletas electrónicas</div>
+      </div>
+      <div class="meta">
+        <div>Período<b>{month_label(df_raw["periodo"].min()).capitalize()} – {month_label(last_period).capitalize()}</b></div>
+        <div>Registros<b>{num(len(df_raw))} boletas</b></div>
+        <div>Fuente<b>Base sintética</b></div>
+      </div>
+    </div>
+    """)
+    cf = st.columns([1, 1, 1, 1, 2])
+    with cf[0]:
+        fecha_desde = st.date_input("Desde", f_min, min_value=f_min, max_value=f_max, format="DD/MM/YYYY")
+    with cf[1]:
+        fecha_hasta = st.date_input("Hasta", f_max, min_value=f_min, max_value=f_max, format="DD/MM/YYYY")
+    with cf[2]:
+        tipo_sel = st.selectbox("Tipo de pago", ["Todos", "Credito", "Debito", "Efectivo"],
+                                format_func=lambda t: TIPO_LABEL.get(t, t))
+    with cf[3]:
+        marcas = sorted(df_raw["marca_tarjeta"].dropna().unique().tolist())
+        marca_sel = st.selectbox("Marca", ["Todas"] + marcas)
 
+mask = (df_raw["fecha"].dt.date >= fecha_desde) & (df_raw["fecha"].dt.date <= fecha_hasta)
+if tipo_sel != "Todos":
+    mask &= df_raw["tipo_pago"] == tipo_sel
+if marca_sel != "Todas":
+    mask &= df_raw["marca_tarjeta"] == marca_sel
+df = df_raw[mask].copy()
+
+tab_iva, tab_ventas, tab_detalle = st.tabs(["Conciliación IVA", "Ventas y medios de pago", "Detalle de boletas"])
+
+if df.empty:
+    with tab_iva:
+        st.warning("No hay boletas para los filtros seleccionados.")
+    st.stop()
+
+# Monthly reconciliation over the selected date range (months without receipts stay at 0)
+periods = pd.period_range(pd.Period(fecha_desde, "M"), pd.Period(fecha_hasta, "M"), freq="M")
+monthly = (df.groupby("periodo")
+             .agg(neto=("monto_neto", "sum"), iva=("iva", "sum"), exceso=("exceso", "sum"))
+             .reindex(periods, fill_value=0))
+monthly["declarado"] = monthly["iva"] + monthly["exceso"]
+monthly["label"] = [month_label(p) for p in monthly.index]
+
+iva_ok, exceso = df["iva"].sum(), df["exceso"].sum()
+err_months = monthly[monthly["exceso"] > 0]
+
+# Error window from the full dataset (for timeline pins and chart shading)
+err_all = df_raw[df_raw["exceso"] > 0]["periodo"]
+err_from, err_to = (err_all.min(), err_all.max()) if not err_all.empty else (None, None)
+
+# ==================== TAB: VAT RECONCILIATION ====================
+with tab_iva:
+    if exceso > 0:
+        headline = (f"Se declararon <span>{mm(exceso)}</span> de IVA en exceso "
+                    f"durante el verano {err_from.year}–{str(err_to.year)[2:]}.")
+        lead = (f"Entre {month_long(err_from)} y {month_long(err_to)}, las ventas pagadas con tarjeta de "
+                f"crédito y débito registraron el IVA dos veces. A partir de {month_long(err_to + 1)} "
+                f"las declaraciones vuelven a cuadrar.")
+        share = 100 * exceso / err_months["iva"].sum()
+        bullets = [
+            "El error se limita a pagos con tarjeta: los pagos en efectivo cuadran en todos los meses.",
+            "Los demás veranos del período no presentan diferencias: no es un efecto estacional.",
+            f"En los meses afectados, el IVA declarado superó al correcto en {pct(share)}.",
+        ]
+    else:
+        headline = "Sin diferencias de IVA en la selección."
+        lead = "Para los filtros seleccionados, el IVA declarado coincide con el IVA correcto (19% del neto)."
+        bullets = ["El período con error es dic 2024 – mar 2025 en pagos con tarjeta."]
+
+    exc_note = pct(100 * exceso / iva_ok) + " sobre el IVA correcto" if iva_ok else "—"
+    months_note = (f"{month_label(err_months.index.min()).capitalize()} – {month_label(err_months.index.max()).capitalize()}"
+                   if not err_months.empty else "Ninguno en la selección")
+    st.html(f"""
+    <div class="exec">
+      <div class="txt">
+        <div class="sec-tag">Resumen ejecutivo</div>
+        <h2>{headline}</h2>
+        <p>{lead}</p>
+        <ul>{"".join(f"<li>{b}</li>" for b in bullets)}</ul>
+      </div>
+      <div class="kgrid">
+        <div class="k alert"><div class="l">IVA declarado en exceso</div><div class="v">{mm(exceso)}</div><div class="n">{exc_note}</div></div>
+        <div class="k"><div class="l">Meses afectados</div><div class="v">{len(err_months)} de {len(monthly)}</div><div class="n">{months_note}</div></div>
+        <div class="k"><div class="l">IVA correcto (19% del neto)</div><div class="v">{mm(iva_ok)}</div><div class="n">Selección actual</div></div>
+        <div class="k"><div class="l">IVA declarado</div><div class="v">{mm(iva_ok + exceso)}</div><div class="n">Selección actual</div></div>
+      </div>
+    </div>
+    """)
+
+    # Figure 1 — timeline
+    with st.container(key="panel_timeline"):
+        cells = []
+        for p, row in monthly.iterrows():
+            summer = p.month in (12, 1, 2, 3)
+            state = "part" if p == partial_period else ("bad" if row["exceso"] > 0 else "")
+            pin = ""
+            if err_from is not None and p == err_from:
+                pin = '<span class="pin">Inicio del error</span>'
+            elif err_to is not None and p == err_to + 1:
+                pin = '<span class="pin">Corrección</span>'
+            tip = month_label(p) + (f" · exceso {money(row['exceso'])}" if row["exceso"] > 0 else "")
+            year = f'<div class="yr">{p.year}</div>' if p.month == 1 else ""
+            cells.append(f'<div class="m" title="{tip}">{pin}<div class="sum{" on" if summer else ""}"></div>'
+                         f'<div class="cell {state}"></div><div class="lbl">{MESES[p.month - 1][0].upper()}</div>{year}</div>')
+        legend = (legend_item(C["data_soft"], "Cuadra") + legend_item(C["bad"], "IVA duplicado")
+                  + legend_item(C["sun"], "Verano", 3))
+        st.html(panel_head("Figura 1", "Cronología del error",
+                           "Estado de la conciliación por mes. La franja superior marca los meses de verano (dic–mar).",
+                           legend)
+                + f'<div class="tl" style="grid-template-columns:repeat({len(monthly)},minmax(0,1fr))">{"".join(cells)}</div>')
+        partial_txt = f" {month_label(partial_period).capitalize()} es un mes parcial." if partial_period else ""
+        st.html(f'<div class="src">{SOURCE}{partial_txt}</div>')
+
+    col_a, col_b = st.columns([1.7, 1], gap="medium")
+    with col_a, st.container(key="panel_monthly"):
+        legend = legend_item(C["data"], "IVA correcto") + legend_item(C["bad"], "Exceso")
+        st.html(panel_head("Figura 2", "IVA correcto e IVA declarado en exceso, por mes",
+                           "Millones de pesos. La zona sombreada es el período con error.", legend))
         fig = go.Figure()
-        fig.add_trace(go.Bar(x=ev["p"], y=ev["v"], name="Ventas", marker_color=CISCO["accent"], yaxis="y", hovertemplate="%{y:$,.0f}<extra></extra>"))
-        fig.add_trace(go.Bar(x=ev["p"], y=ev["i"], name="IVA", marker_color=CISCO["danger"], yaxis="y", hovertemplate="%{y:$,.0f}<extra></extra>"))
-        fig.add_trace(go.Scatter(x=ev["p"], y=ev["b"], name="Boletas", marker_color=CISCO["warn"], yaxis="y2", line=dict(width=2), hovertemplate="%{y}<extra></extra>"))
-        fig.update_layout(barmode="group", yaxis=dict(title="Monto", tickprefix="$"), yaxis2=dict(title="Boletas", overlaying="y", side="right"))
-        st.plotly_chart(plot_style(fig, 380), width='stretch')
+        fig.add_bar(x=monthly["label"], y=monthly["iva"] / 1e6, name="IVA correcto", marker_color=C["data"],
+                    customdata=[money(v) for v in monthly["iva"]], hovertemplate="IVA correcto: %{customdata}<extra></extra>")
+        fig.add_bar(x=monthly["label"], y=monthly["exceso"] / 1e6, name="Exceso", marker_color=C["bad"],
+                    customdata=[money(v) for v in monthly["exceso"]], hovertemplate="Exceso: %{customdata}<extra></extra>")
+        fig.update_layout(barmode="stack", bargap=0.25, hovermode="x unified")
+        if not err_months.empty:
+            i0 = monthly.index.get_loc(err_months.index.min())
+            i1 = monthly.index.get_loc(err_months.index.max())
+            fig.add_vrect(x0=i0 - 0.5, x1=i1 + 0.5, fillcolor=C["band"], line_width=0, layer="below",
+                          annotation_text="Período con error", annotation_position="top",
+                          annotation_font=dict(color=C["bad"], size=11, family=C["font"]))
+        fig.update_yaxes(ticksuffix=" M", range=[0, monthly["declarado"].max() / 1e6 * 1.15])
+        month_axis(fig, monthly["label"])
+        st.plotly_chart(chart_style(fig), config=PLOT_CFG, use_container_width=True)
+        st.html(f'<div class="src">{SOURCE}</div>')
 
-    with col_b:
-        st.markdown('<div class="section-title">Composición Ventas</div>', unsafe_allow_html=True)
-        nn = df["monto_neto"].sum()
-        fig = go.Figure(data=[go.Pie(labels=["Neto", "IVA", "Propinas"], values=[nn, ti, tprop], hole=0.55,
-            marker=dict(colors=[CISCO["accent"], CISCO["danger"], CISCO["warn"]]),
-            textinfo="percent+label", textfont=dict(size=12, color=CISCO["fg"]),
-            hovertemplate="%{label}: %{value:$,.0f}<extra></extra>")])
-        fig.update_layout(showlegend=False, paper_bgcolor=CISCO["surface"], margin=dict(l=20,r=20,t=10,b=20), height=380)
-        st.plotly_chart(fig, width='stretch')
+    with col_b, st.container(key="panel_bytype"):
+        st.html(panel_head("Figura 3", "Exceso por medio de pago", "Distribución del IVA declarado en exceso."))
+        by_type = df.groupby("tipo_pago")["exceso"].sum().reindex(["Credito", "Debito", "Efectivo"], fill_value=0)
+        top = by_type.max() or 1
+        def amount_cell(v):
+            return f'<span style="color:{C["bad"]}">{mm(v)}</span>' if v > 0 else '<span class="st">Cuadra</span>'
 
-    # Summary table
-    st.markdown('<div class="section-title">Indicadores Mensuales</div>', unsafe_allow_html=True)
-    imf = im_df[["periodo","total_ventas","total_iva","cantidad_boletas","ticket_promedio"]].copy()
-    imf.columns = ["Período", "Ventas", "IVA", "Boletas", "Ticket Prom."]
-    imf["Ventas"] = imf["Ventas"].apply(fmt)
-    imf["IVA"] = imf["IVA"].apply(fmt)
-    imf["Ticket Prom."] = imf["Ticket Prom."].apply(fmt)
-    st.dataframe(imf, width='stretch', hide_index=True, height=280)
+        rows = "".join(
+            f'<tr><td>{TIPO_LABEL[t]}</td><td><div class="bar"><span style="width:{100 * v / top:.1f}%"></span></div></td>'
+            f'<td>{amount_cell(v)}</td></tr>'
+            for t, v in by_type.items()
+        )
+        st.html(f'<table class="pay">{rows}</table>'
+                '<div class="note">El efectivo no presenta diferencias, lo que sitúa el origen del error '
+                'en el flujo de pagos con tarjeta.</div>')
+        st.html(f'<div class="src">{SOURCE}</div>')
 
+    with st.container(key="panel_recon"):
+        st.html(panel_head("Tabla 1", "Conciliación mensual",
+                           "IVA declarado contra IVA correcto, del mes más reciente al más antiguo."))
+        trs = []
+        for p, r in monthly.iloc[::-1].iterrows():
+            if p == partial_period:
+                state = '<span class="st part">Parcial</span>'
+            elif r["exceso"] > 0:
+                state = '<span class="st bad">Duplicado</span>'
+            else:
+                state = '<span class="st">Cuadra</span>'
+            diff = "+" + money(r["exceso"]) if r["exceso"] > 0 else "—"
+            trs.append(f'<tr class="{"err" if r["exceso"] > 0 else ""}"><td>{r["label"]}</td>'
+                       f'<td class="n">{money(r["neto"])}</td><td class="n">{money(r["iva"])}</td>'
+                       f'<td class="n">{money(r["declarado"])}</td><td class="n d">{diff}</td><td>{state}</td></tr>')
+        st.html('<div class="scroll"><table class="tbl"><thead><tr><th>Período</th><th class="n">Neto</th>'
+                '<th class="n">IVA correcto</th><th class="n">IVA declarado</th><th class="n">Diferencia</th>'
+                f'<th>Estado</th></tr></thead><tbody>{"".join(trs)}</tbody></table></div>')
 
-# ==================== PAGE: IVA ====================
-elif st.session_state.page == "iva":
-    st.markdown("### 💰 Análisis de IVA")
+# ==================== TAB: SALES & PAYMENT METHODS ====================
+with tab_ventas:
+    n_card = int((df["tipo_pago"] != "Efectivo").sum())
+    st.html(f"""
+    <div class="kpis4">
+      <div class="k"><div class="l">Ventas totales</div><div class="v">{mm(df["total"].sum())}</div></div>
+      <div class="k"><div class="l">Boletas emitidas</div><div class="v">{num(len(df))}</div></div>
+      <div class="k"><div class="l">Ticket promedio</div><div class="v">{money(df["total"].mean())}</div></div>
+      <div class="k"><div class="l">Pagos con tarjeta</div><div class="v">{pct(100 * n_card / len(df))}</div><div class="n">{num(n_card)} boletas</div></div>
+    </div>
+    """)
 
-    c_iva1, c_iva2 = st.columns(2)
-    with c_iva1:
-        st.markdown('<div class="section-title">IVA por Mes</div>', unsafe_allow_html=True)
-        dm = df.copy(); dm["p"] = dm["fecha"].dt.to_period("M").astype(str)
-        im = dm.groupby("p").agg(iva=("iva","sum"), neto=("monto_neto","sum")).reset_index()
-        fig = px.area(im, x="p", y="iva", labels={"p":"","iva":"IVA ($)"})
-        fig.update_traces(line=dict(color=CISCO["danger"], width=2), fillcolor="rgba(207,32,48,0.10)")
-        st.plotly_chart(plot_style(fig, 340), width='stretch')
-
-    with c_iva2:
-        st.markdown('<div class="section-title">% IVA vs Neto</div>', unsafe_allow_html=True)
-        im["pct"] = round(100*im["iva"]/im["neto"], 2)
-        fig = px.line(im, x="p", y="pct", markers=True, labels={"p":"","pct":"% IVA"})
-        fig.add_hline(y=19, line_dash="dash", line_color=CISCO["danger"], annotation_text="19%", annotation_position="bottom right")
-        fig.update_traces(line=dict(color=CISCO["danger"], width=2))
-        st.plotly_chart(plot_style(fig, 340), width='stretch')
-
-    st.markdown("---")
-    c_iva3, c_iva4 = st.columns(2)
-    with c_iva3:
-        st.markdown('<div class="section-title">IVA por Medio de Pago</div>', unsafe_allow_html=True)
-        im2 = df.groupby("medio_pago").agg(iva=("iva","sum")).reset_index()
-        im2["medio_pago"] = im2["medio_pago"].fillna("Efectivo").str.replace(r"Débito/Crédito","").str.strip()
-        im2 = im2.sort_values("iva", ascending=True)
-        fig = px.bar(im2, x="iva", y="medio_pago", orientation="h", color="iva",
-                     color_continuous_scale="Reds", labels={"iva":"","medio_pago":""}, height=320)
-        fig.update_layout(coloraxis_showscale=False)
-        fig.update_traces(hovertemplate="$%{x:,.0f}<extra></extra>")
-        st.plotly_chart(plot_style(fig, 320), width='stretch')
-
-    with c_iva4:
-        st.markdown('<div class="section-title">IVA Acumulado</div>', unsafe_allow_html=True)
-        dor = df.sort_values("fecha"); dor["ac"] = dor["iva"].cumsum()
-        fig = px.area(dor, x="fecha", y="ac", labels={"fecha":"","ac":"IVA Acum. ($)"})
-        fig.update_traces(line=dict(color=CISCO["danger"], width=2), fillcolor="rgba(207,32,48,0.08)")
-        st.plotly_chart(plot_style(fig, 320), width='stretch')
-
-
-# ==================== PAGE: VENTAS ====================
-elif st.session_state.page == "ventas":
-    st.markdown("### 💳 Análisis de Ventas")
-
-    c_v1, c_v2 = st.columns(2)
-    with c_v1:
-        st.markdown('<div class="section-title">Ventas Diarias</div>', unsafe_allow_html=True)
-        vd = df.groupby(df["fecha"].dt.date).agg(v=("total","sum")).reset_index()
-        fig = px.bar(vd, x="fecha", y="v", labels={"fecha":"","v":"Ventas ($)"}, color_discrete_sequence=[CISCO["accent"]], height=350)
-        st.plotly_chart(plot_style(fig, 350), width='stretch')
-
-    with c_v2:
-        st.markdown('<div class="section-title">Ventas Mensuales</div>', unsafe_allow_html=True)
-        dm = df.copy(); dm["p"] = dm["fecha"].dt.to_period("M").astype(str)
-        vm = dm.groupby("p").agg(v=("total","sum")).reset_index()
+    col_a, col_b = st.columns([1.7, 1], gap="medium")
+    with col_a, st.container(key="panel_sales"):
+        partial_note = (f"{month_label(partial_period).capitalize()} es parcial (hasta el {f_max:%d-%m}) "
+                        "y se muestra con línea punteada.") if partial_period in monthly.index else "Período seleccionado."
+        st.html(panel_head("Figura 4", "Ventas netas por mes", partial_note))
+        y = monthly["neto"] / 1e6
+        hover = [money(v) for v in monthly["neto"]]
         fig = go.Figure()
-        fig.add_trace(go.Scatter(x=vm["p"], y=vm["v"], mode="lines+markers", fill="tozeroy",
-            line=dict(color=CISCO["accent"], width=2.5), fillcolor="rgba(4,159,217,0.10)",
-            hovertemplate="%{y:$,.0f}<extra></extra>"))
-        st.plotly_chart(plot_style(fig, 350), width='stretch')
+        cut = len(monthly) - 1 if partial_period in monthly.index and len(monthly) > 1 else len(monthly)
+        fig.add_scatter(x=monthly["label"][:cut], y=y[:cut], mode="lines", fill="tozeroy",
+                        line=dict(color=C["data"], width=2), fillcolor="rgba(31,78,121,.07)",
+                        customdata=hover[:cut], hovertemplate="%{x}: %{customdata}<extra></extra>")
+        if cut < len(monthly):
+            fig.add_scatter(x=monthly["label"][cut - 1:], y=y[cut - 1:], mode="lines",
+                            line=dict(color=C["data"], width=2, dash="dash"),
+                            customdata=hover[cut - 1:], hovertemplate="%{x}: %{customdata}<extra></extra>")
+        fig.update_yaxes(ticksuffix=" M")
+        month_axis(fig, monthly["label"])
+        st.plotly_chart(chart_style(fig), config=PLOT_CFG, use_container_width=True)
+        st.html(f'<div class="src">{SOURCE}</div>')
 
-    st.markdown("---")
-    c_v3, c_v4 = st.columns([3, 2])
-    with c_v3:
-        st.markdown('<div class="section-title">Actividad por Día y Hora</div>', unsafe_allow_html=True)
-        de = {"Monday":"Lun","Tuesday":"Mar","Wednesday":"Mie","Thursday":"Jue","Friday":"Vie","Saturday":"Sab","Sunday":"Dom"}
-        ord_d = ["Lun","Mar","Mie","Jue","Vie","Sab","Dom"]
-        df["hb"] = df["hora_num"].apply(lambda h: f"{h:02d}:00")
-        ht = df.groupby(["dia_semana","hb"]).size().reset_index(name="n")
-        ht["dl"] = ht["dia_semana"].map(de)
-        pv = ht.pivot_table(index="dl", columns="hb", values="n", aggfunc="sum", fill_value=0)
-        pv = pv.reindex([d for d in ord_d if d in pv.index])
-        fig = px.imshow(pv, text_auto=".0f", aspect="auto", color_continuous_scale="Blues",
-                        labels={"x":"Hora","y":"Dia","color":"Bols."}, height=320)
-        fig.update_layout(paper_bgcolor=CISCO["surface"], margin=dict(l=20,r=20,t=10,b=40))
-        st.plotly_chart(fig, width='stretch')
+    with col_b, st.container(key="panel_mix"):
+        st.html(panel_head("Figura 5", "Ventas netas por tipo de pago", "Selección actual."))
+        mix = df.groupby("tipo_pago")["monto_neto"].sum().reindex(["Efectivo", "Debito", "Credito"]).dropna()
+        fig = go.Figure(go.Bar(
+            x=mix.values / 1e6, y=[TIPO_LABEL[t] for t in mix.index], orientation="h",
+            marker_color=[C["data2"] if t == "Efectivo" else C["data"] for t in mix.index],
+            customdata=[money(v) for v in mix.values], hovertemplate="%{y}: %{customdata}<extra></extra>"))
+        fig.update_xaxes(ticksuffix=" M", gridcolor=C["line"], showgrid=True)
+        fig.update_yaxes(showgrid=False)
+        st.plotly_chart(chart_style(fig), config=PLOT_CFG, use_container_width=True)
+        st.html(f'<div class="src">{SOURCE}</div>')
 
-    with c_v4:
-        st.markdown('<div class="section-title">Ticket Promedio Diario</div>', unsafe_allow_html=True)
-        td = df.groupby(df["fecha"].dt.date).agg(t=("total","mean")).reset_index()
-        fig = px.line(td, x="fecha", y="t", labels={"fecha":"","t":"Ticket ($)"})
-        fig.update_traces(line=dict(color=CISCO["warn"], width=2))
-        st.plotly_chart(plot_style(fig, 320), width='stretch')
+    col_c, col_d = st.columns([1.7, 1], gap="medium")
+    with col_c, st.container(key="panel_heat"):
+        st.html(panel_head("Figura 6", "Actividad por día y hora", "Cantidad de boletas emitidas."))
+        heat = (df.assign(dia=df["fecha"].dt.dayofweek)
+                  .pivot_table(index="dia", columns="hora_num", values="numero_boleta", aggfunc="count", fill_value=0)
+                  .reindex(range(7), fill_value=0))
+        fig = go.Figure(go.Heatmap(
+            z=heat.values, x=[f"{h:02d}:00" for h in heat.columns], y=DIAS,
+            colorscale=[[0, C["data_soft"]], [1, C["navy"]]], showscale=False, xgap=2, ygap=2,
+            hovertemplate="%{y} %{x}: %{z} boletas<extra></extra>"))
+        fig.update_yaxes(autorange="reversed", showgrid=False)
+        fig.update_xaxes(linecolor=C["card"])
+        st.plotly_chart(chart_style(fig, 280), config=PLOT_CFG, use_container_width=True)
+        st.html(f'<div class="src">{SOURCE}</div>')
 
-    st.markdown("---")
-    # KPI cards for this page
-    st.markdown('<div class="section-title">Resumen de Ventas</div>', unsafe_allow_html=True)
-    c_v5 = st.columns(4)
-    with c_v5[0]: st.html(kpi_card(fmt(df["total"].sum()), "Ventas Totales"))
-    with c_v5[1]: st.html(kpi_card(fmtn(len(df)), "Total Boletas"))
-    with c_v5[2]: st.html(kpi_card(fmt(int(df["total"].mean())), "Ticket Promedio"))
-    with c_v5[3]: st.html(kpi_card(fmt(df["propina"].sum()), "Total Propinas"))
+    with col_d, st.container(key="panel_brands"):
+        st.html(panel_head("Figura 7", "Boletas por marca de tarjeta", "Solo pagos con tarjeta."))
+        brands = df["marca_tarjeta"].dropna().value_counts().sort_values()
+        if brands.empty:
+            st.html('<p class="src">Sin pagos con tarjeta en la selección.</p>')
+        else:
+            fig = go.Figure(go.Bar(x=brands.values, y=brands.index, orientation="h", marker_color=C["data"],
+                                   hovertemplate="%{y}: %{x} boletas<extra></extra>"))
+            fig.update_xaxes(gridcolor=C["line"], showgrid=True, tickformat=",d")
+            fig.update_yaxes(showgrid=False)
+            st.plotly_chart(chart_style(fig, 280), config=PLOT_CFG, use_container_width=True)
+        st.html(f'<div class="src">{SOURCE}</div>')
 
+    with st.container(key="panel_tips"):
+        st.html(panel_head("Tabla 2", "Propinas por tipo de pago", "Solo boletas con propina."))
+        tips = (df[df["propina"] > 0].groupby("tipo_pago")
+                  .agg(n=("propina", "size"), total=("propina", "sum"), prom=("propina", "mean")))
+        trs = "".join(
+            f'<tr><td>{TIPO_LABEL[t]}</td><td class="n">{num(r["n"])}</td>'
+            f'<td class="n">{money(r["total"])}</td><td class="n">{money(r["prom"])}</td></tr>'
+            for t, r in tips.iterrows()
+        )
+        st.html('<table class="tbl"><thead><tr><th>Tipo de pago</th><th class="n">Boletas con propina</th>'
+                f'<th class="n">Total</th><th class="n">Promedio</th></tr></thead><tbody>{trs}</tbody></table>')
 
-# ==================== PAGE: PAGOS ====================
-elif st.session_state.page == "pagos":
-    st.markdown("### 🏦 Medios de Pago")
-
-    c_p1, c_p2 = st.columns(2)
-    with c_p1:
-        st.markdown('<div class="section-title">Transacciones por Tipo</div>', unsafe_allow_html=True)
-        tc = df["tipo_pago"].value_counts().reset_index()
-        tc.columns = ["tipo","n"]
-        fig = px.pie(tc, values="n", names="tipo", hole=0.5,
-                     color_discrete_sequence=[CISCO["accent"], CISCO["warn"], CISCO["success"]], height=350)
-        fig.update_traces(textinfo="percent+label", textfont=dict(size=12, color=CISCO["fg"]),
-                          hovertemplate="%{label}: %{value} (%{percent})<extra></extra>")
-        fig.update_layout(paper_bgcolor=CISCO["surface"], margin=dict(l=20,r=20,t=10,b=20))
-        st.plotly_chart(fig, width='stretch')
-
-    with c_p2:
-        st.markdown('<div class="section-title">Monto por Tipo</div>', unsafe_allow_html=True)
-        tm = df.groupby("tipo_pago").agg(m=("total","sum")).reset_index()
-        fig = px.bar(tm, x="tipo_pago", y="m", color="tipo_pago",
-                     color_discrete_sequence=[CISCO["accent"], CISCO["warn"], CISCO["success"]],
-                     labels={"tipo_pago":"","m":"Monto ($)"}, height=350)
-        fig.update_traces(hovertemplate="$%{y:,.0f}<extra></extra>")
-        fig.update_layout(showlegend=False)
-        st.plotly_chart(plot_style(fig, 350), width='stretch')
-
-    st.markdown("---")
-    st.markdown('<div class="section-title">Marcas de Tarjeta</div>', unsafe_allow_html=True)
-    mc = df[df["marca_tarjeta"].notna()]
-    if not mc.empty:
-        c_p3, c_p4 = st.columns(2)
-        with c_p3:
-            mcnt = mc["marca_tarjeta"].value_counts().reset_index()
-            mcnt.columns = ["marca","n"]
-            fig = px.bar(mcnt, x="marca", y="n", color="marca", color_discrete_sequence=CHART_COLORS,
-                         labels={"marca":"","n":"Boletas"}, height=340)
-            fig.update_layout(showlegend=False, xaxis_tickangle=-30)
-            st.plotly_chart(plot_style(fig, 340), width='stretch')
-        with c_p4:
-            mmo = mc.groupby("marca_tarjeta").agg(m=("total","sum")).reset_index()
-            fig = px.pie(mmo, values="m", names="marca_tarjeta", hole=0.5,
-                         color_discrete_sequence=CHART_COLORS, height=340)
-            fig.update_traces(textinfo="percent+label", textfont=dict(size=11, color=CISCO["fg"]))
-            fig.update_layout(paper_bgcolor=CISCO["surface"], margin=dict(l=20,r=20,t=10,b=20))
-            st.plotly_chart(fig, width='stretch')
-
-    st.markdown("---")
-    st.markdown('<div class="section-title">Propinas por Medio</div>', unsafe_allow_html=True)
-    pm = df[df["propina"]>0].groupby("tipo_pago").agg(tp=("propina","sum"),prom=("propina","mean")).reset_index()
-    c_p5, c_p6 = st.columns(2)
-    with c_p5:
-        fig = px.bar(pm, x="tipo_pago", y="tp", color="tipo_pago",
-                     color_discrete_sequence=[CISCO["accent"], CISCO["warn"], CISCO["success"]],
-                     labels={"tipo_pago":"","tp":"Total Propinas ($)"}, height=300)
-        fig.update_layout(showlegend=False)
-        fig.update_traces(hovertemplate="$%{y:,.0f}<extra></extra>")
-        st.plotly_chart(plot_style(fig, 300), width='stretch')
-    with c_p6:
-        fig = px.bar(pm, x="tipo_pago", y="prom", color="tipo_pago",
-                     color_discrete_sequence=[CISCO["accent"], CISCO["warn"], CISCO["success"]],
-                     labels={"tipo_pago":"","prom":"Propina Prom. ($)"}, height=300)
-        fig.update_layout(showlegend=False)
-        fig.update_traces(hovertemplate="$%{y:,.0f}<extra></extra>")
-        st.plotly_chart(plot_style(fig, 300), width='stretch')
-
-
-# ==================== PAGE: DETALLE ====================
-elif st.session_state.page == "detalle":
-    st.markdown("### 📋 Detalle de Boletas")
-
-    cols_show = ["numero_boleta","fecha","hora","rut","empresa","total","iva","tipo_pago","marca_tarjeta","medio_pago","cuotas","estado_validacion"]
-    cols_disp = [c for c in cols_show if c in df.columns]
-    dt = df[cols_disp].copy()
-    for c in ["total","iva"]:
-        if c in dt.columns: dt[c] = dt[c].apply(fmt)
-    if "fecha" in dt.columns: dt["fecha"] = dt["fecha"].dt.strftime("%Y-%m-%d")
-
-    ren = {"numero_boleta":"N° Bol.","fecha":"Fecha","hora":"Hora","rut":"RUT","empresa":"Empresa",
-           "total":"Total","iva":"IVA","tipo_pago":"Tipo","marca_tarjeta":"Marca","medio_pago":"Medio","cuotas":"Ctas.","estado_validacion":"Estado"}
-    dt = dt.rename(columns=ren)
-
-    busq = st.text_input("", placeholder="🔍 Buscar por N° boleta...", label_visibility="collapsed")
-    if busq:
-        dt = dt[dt["N° Bol."].str.contains(busq, case=False, na=False)]
-
-    st.dataframe(dt, width='stretch', hide_index=True, height=500)
-    st.caption(f"**{fmtn(len(dt))}** de **{fmtn(len(df))}** registros")
-
+# ==================== TAB: RECEIPT DETAIL ====================
+with tab_detalle:
+    with st.container(key="panel_detail"):
+        st.html(panel_head("Tabla 3", "Detalle de boletas",
+                           "Cada boleta con su IVA correcto, el declarado y su estado."))
+        query = st.text_input("Buscar", placeholder="Buscar por N° de boleta…", label_visibility="collapsed")
+        detail = df[["numero_boleta", "fecha", "hora", "tipo_pago", "marca_tarjeta", "total",
+                     "iva", "iva_declarado", "exceso"]].copy()
+        if query:
+            detail = detail[detail["numero_boleta"].str.contains(query.strip(), case=False, na=False)]
+        detail["tipo_pago"] = detail["tipo_pago"].map(TIPO_LABEL)
+        detail["marca_tarjeta"] = detail["marca_tarjeta"].fillna("—")
+        detail["estado"] = detail["exceso"].map(lambda v: "Duplicado" if v > 0 else "Cuadra")
+        detail = detail.sort_values(["fecha", "hora"], ascending=False)
+        st.dataframe(
+            detail, hide_index=True, use_container_width=True, height=520,
+            column_config={
+                "numero_boleta": "N° boleta",
+                "fecha": st.column_config.DateColumn("Fecha", format="DD-MM-YYYY"),
+                "hora": "Hora",
+                "tipo_pago": "Tipo",
+                "marca_tarjeta": "Marca",
+                "total": st.column_config.NumberColumn("Total ($)", format="localized"),
+                "iva": st.column_config.NumberColumn("IVA correcto ($)", format="localized"),
+                "iva_declarado": st.column_config.NumberColumn("IVA declarado ($)", format="localized"),
+                "exceso": st.column_config.NumberColumn("Diferencia ($)", format="localized"),
+                "estado": "Estado",
+            },
+        )
+        st.html(f'<div class="src">{num(len(detail))} de {num(len(df))} boletas · {SOURCE}</div>')
 
 # ──────────────────────────────────────────────
 # FOOTER
 # ──────────────────────────────────────────────
-st.markdown("---")
-st.caption(f"Hotel Pulp Fiction SpA · RUT 12.345.678-9 · Datos 100% sintéticos · Diseño Cisco · {fecha_desde} — {fecha_hasta}")
+st.html('<div class="foot"><span>Hotel Pulp Fiction · Proyecto de portafolio</span>'
+        '<span>Datos 100% sintéticos. El error simulado no corresponde a ninguna empresa real.</span></div>')
